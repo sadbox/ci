@@ -310,6 +310,27 @@ stay with Ansible.
   (golangci-lint, govulncheck) has no code of its own, so `go.yml` doesn't
   check it; it is in `ci.yml`'s `go-exempt`. Dependabot bumps it; the
   fixtures' runs are its test.
+- **sadbox/know-your-systems (the workbook's build image):** a tool run on
+  a checkout by CI and by anyone with Docker, never on bonnet, so it has no
+  health check and no publish report (sadbox/know-your-systems#17). The
+  owner's choices (2026-11-28):
+  - Its runtime is `debian:trixie-slim`, not distroless: it needs
+    Ghostscript (toner coverage, the cover's black-only check, the visual
+    diff). apt installs it unpinned (`hadolint ignore=DL3008`): it does not
+    move type on a page, and a pinned Debian version leaves the archive
+    when it is replaced.
+  - Typst is one static binary copied from upstream's `ghcr.io/typst/typst`
+    (Alpine-based, pinned `tag@sha256:<digest>`), so Dependabot moves it.
+    The dep-review gate doesn't allowlist that image, so each bump goes to
+    a person, who reads the PR's visual diff. It is a Dependabot group of
+    its own (two Docker PRs for one directory), so a bump waiting for that
+    person doesn't hold back Go and Debian.
+  - A third, immutable tag,
+    `typst-<version>-<hash of the Dockerfile and the generator's source>`:
+    `./kys` finds the image by it.
+  - `checks.yaml` runs on `schedule`: monthly, that every printed web
+    address still answers; yearly, an issue to re-verify the printed phone
+    numbers before the fall reprint.
 - Being brought in line (remove each entry when done):
   - amd64-only tests: linkclean.
   - govulncheck blind spot, rproxy (Caddy): Dependabot alerts on
