@@ -111,6 +111,8 @@ Dockerfile (Docker mode) or lists the modules (setup-go mode).
 | npm | `package-lock.json`: `npm ci --ignore-scripts`, `npm audit --omit=dev`, `npm audit signatures`, and eslint where an eslint config exists | the eslint config |
 | ansible | the `ansible-directory`: `ansible-playbook --syntax-check` on each playbook with the directory's own locked uv environment, and ansible-lint with its collections | `.ansible-lint`, `.config/ansible-lint.yml` |
 | tofu | `*.tf`, `*.tofu`: `tofu fmt -check`; in each root (a directory with a `.terraform.lock.hcl`), `tofu init -backend=false -lockfile=readonly` and `tofu validate`, with no credentials or state; tflint in every directory with `*.tf` files | `.tflint.hcl` in the repository root |
+| actions-lock | a tracked `.github/workflows/actions.lock`: `gh actions-lock --verify` (a repository not yet onboarded has none, and skips it) | |
+| go-workflow | always: every Go module (a directory with a tracked `go.mod`) is covered by a call of `go.yml` in the repository's workflows, or listed in `go-exempt`. Not a `skip` name, and `exclude` does not apply | |
 
 Files are the repository's tracked files (`git ls-files`).
 
@@ -123,6 +125,7 @@ Files are the repository's tracked files (`git ls-files`).
 | `ansible-playbooks` | top-level `*.yml` naming `hosts:` or `import_playbook:` | Relative to `ansible-directory`. |
 | `actionlint-config`, `zizmor-config`, `hadolint-config`, `ansible-lint-config`, `tflint-config` | | A configuration file. |
 | `zizmor-online` | `true` | zizmor's online audits (known-vulnerable actions, impostor commits). |
+| `go-exempt` | | Go module directories that `go.yml` need not check, each a deviation recorded in [STANDARDS.md](STANDARDS.md). Not affected by `skip` or `exclude`. |
 
 Output: `linters`, the JSON list of the linters that ran.
 
