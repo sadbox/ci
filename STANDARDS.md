@@ -84,8 +84,8 @@ stay with Ansible.
   plaintext state.
 - **Credentials only from 1Password, on the operator's machine**
   (`op run`), for attended plans and applies. CI holds none: it runs
-  lint.yml's `tofu` job only (`fmt`, `validate` with `-backend=false`,
-  tflint).
+  lint.yml's `tofu` steps only (`fmt`, `validate` with `-backend=false`,
+  tflint; they run in its `lint` job).
 - **Versions pinned:** `required_version`, an exact `version` for every
   provider, and each root's `.terraform.lock.hcl` committed with hashes for
   linux_amd64, linux_arm64 and darwin_arm64 (`tofu providers lock
