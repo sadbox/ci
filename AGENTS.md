@@ -135,6 +135,27 @@ repository and on the fixtures under `testdata/`.
   `sadbox_image_published_*` series; `configs/zizmor.yml` and the comments in
   the workflows, scripts and actions cite its sections in turn.
 
+## Code Review Rules
+
+For whoever reviews a change here: Codex on a pull request, `codex-review`
+before a push, or a person. The rest of this file is context for a review
+too.
+
+- **Findings only.** Do not change code, push commits or open pull requests.
+- **Correctness first.** Wrong behaviour, an unhandled failure path, a race,
+  a change that does not do what its description says. Style belongs to the
+  linters.
+- **Read past the diff:** the callers of what changed, the tests that cover
+  it and the docs that describe it. A doc the change leaves wrong is a
+  finding.
+- **Check what the change assumes about an external API, tool or
+  dependency** against its documentation or source, and say when you could
+  not.
+- **A behaviour change needs a test that fails without it.** Say when there
+  is none.
+- **What this file calls deliberate is not a defect.** If the decision
+  itself looks wrong, raise it as a question.
+
 ## Where the detail lives
 
 - [README.md](README.md): adopting the workflows, their inputs, which linter
