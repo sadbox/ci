@@ -9,9 +9,8 @@
 # twice in a row for one job, and nothing here tried again or said which
 # host had answered. The cause is not known. So: the API (another host,
 # under the token's rate limit and not an address's), a request that fails
-# tried again unless its status says that cannot help, and every failure
-# names the host and the status. RELEASE_ASSET_WAIT is the seconds between
-# tries (3; the self-test sets 0).
+# tried again unless its answer says that cannot help, and every failure
+# names the host and the status.
 set -euo pipefail
 
 repo=$1 tag=$2 name=$3 out=$4
@@ -29,38 +28,43 @@ api=https://api.github.com/repos/$repo
 # Not tried again: 401, 403, 404 and 429. Those are the token, the rate
 # limit (GitHub asks a client to stop until it resets) or a release that is
 # not there, and asking again changes none of them. Anything else is: a
-# server's error, no answer at all, and a status nobody documents. The
-# wait before the next try is the answer's Retry-After when that is
-# longer, and a server that asks for more than a minute is not waited for.
+# server's error, no answer at all, and a status nobody documents.
+#
+# Between tries: three seconds, or what the last answer's Retry-After asks
+# when that is more, in whole seconds up to a minute. A Retry-After that
+# says anything else (longer, a date, something unreadable) is not waited
+# for and not overridden: the request is not tried again. curl reads the
+# header (%header{}, the last response's), not this script.
 get() {
-  local url=$1 accept=$2 to=$3 said code host try wait after
+  local url=$1 accept=$2 to=$3 said code rest host after try wait
   for try in 1 2 3 4 5; do
-    if said=$(curl -sSL --fail --proto '=https' --max-time 120 -D "$to.headers" \
+    if said=$(curl -sSL --fail --proto '=https' --max-time 120 \
       -H "Authorization: Bearer $GH_TOKEN" -H "Accept: $accept" \
-      -o "$to" -w '%{http_code} %{url_effective}' "$url"); then
-      rm -f "$to.headers"
+      -o "$to" -w '%{http_code} %{url_effective} %header{retry-after}' "$url"); then
       return 0
     fi
     code=${said%% *}
-    host=${said#* }
+    rest=${said#* }
+    host=${rest%% *}
+    after=${rest#"$host"}
+    after=${after# }
     host=${host#https://}
-    echo "::warning::release-asset.sh: $repo $tag $name: HTTP $code from ${host%%/*} (try $try of 5)" >&2
+    host=${host%%/*}
+    echo "::warning::release-asset.sh: $repo $tag $name: HTTP $code from $host (try $try of 5)" >&2
     case $code in
     401 | 403 | 404 | 429) break ;;
     esac
-    wait=${RELEASE_ASSET_WAIT:-3}
-    after=$(tr -d '\r' <"$to.headers" 2>/dev/null | awk 'tolower($1) == "retry-after:" { v = $2 } END { print v }')
-    if [[ $after =~ ^[0-9]{1,9}$ ]]; then
-      if [ "$after" -gt 60 ]; then
-        echo "::warning::release-asset.sh: ${host%%/*} asks for ${after}s before another try" >&2
+    wait=3
+    if [ -n "$after" ]; then
+      if [[ ! $after =~ ^[0-9]{1,2}$ ]] || [ "$after" -gt 60 ]; then
+        echo "::warning::release-asset.sh: $host sent a Retry-After this does not wait for" >&2
         break
       fi
       if [ "$after" -gt "$wait" ]; then wait=$after; fi
     fi
     if [ "$try" -lt 5 ]; then sleep "$wait"; fi
   done
-  rm -f "$to.headers"
-  echo "::error::release-asset.sh: $repo $tag $name: HTTP $code from ${host%%/*}" >&2
+  echo "::error::release-asset.sh: $repo $tag $name: HTTP $code from $host" >&2
   return 1
 }
 

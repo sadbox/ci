@@ -316,14 +316,15 @@ gw "$tmp/gw" || { cat "$tmp/gw.log"; fail "go-workflow: an expression should cou
 grep -q 'notice' "$tmp/gw.log" || fail "go-workflow: no notice for an expression"
 
 # release-asset.sh, with stand-ins for curl (it records each request and
-# answers as RA_MODE says) and sleep (it records each wait): the asset is
-# asked of the API with the token, as JSON for the release and as bytes
-# for the asset, never of the release's download URL on github.com; a
-# status that may pass is tried again, after as long as the answer asks,
-# and a rate limit, a refusal, a missing release and a long Retry-After
-# are not; a request that fails names the status and the host and nothing
-# more of the URL; a release without the asset, or with two of that name,
-# and an empty token fail.
+# answers as RA_MODE says, in the form the script's -w asks for: status,
+# URL, the last response's Retry-After) and sleep (it records each wait):
+# the asset is asked of the API with the token, as JSON for the release
+# and as bytes for the asset, never of the release's download URL on
+# github.com; a status that may pass is tried again, after as long as the
+# answer asks; a rate limit, a refusal, a missing release and a Retry-After
+# that is long, a date or unreadable are not; a request that fails names
+# the status and the host and nothing more of the URL; a release without
+# the asset, or with two of that name, and an empty token fail.
 mkdir -p "$tmp/ra/bin"
 cat >"$tmp/ra/bin/sleep" <<'SH'
 #!/usr/bin/env bash
@@ -331,11 +332,11 @@ echo "$1" >>"$RA_LOG.sleep"
 SH
 cat >"$tmp/ra/bin/curl" <<'SH'
 #!/usr/bin/env bash
-out='' url='' auth=no accept='' headers=/dev/null
+out='' url='' auth=no accept='' format=''
 while [ $# -gt 0 ]; do
   case $1 in
   -o) out=$2 && shift ;;
-  -D) headers=$2 && shift ;;
+  -w) format=$2 && shift ;;
   -H)
     case $2 in
     "Authorization: Bearer tok") auth=yes ;;
@@ -343,16 +344,17 @@ while [ $# -gt 0 ]; do
     esac
     shift
     ;;
-  -w | --proto | --max-time) shift ;;
+  --proto | --max-time) shift ;;
   https://*) url=$1 ;;
   esac
   shift
 done
+[ "$format" = '%{http_code} %{url_effective} %header{retry-after}' ] || exit 2
 echo "$auth $accept $url" >>"$RA_LOG"
 asked=$(wc -l <"$RA_LOG")
-: >"$headers"
+# refuse STATUS [RETRY-AFTER [URL]]
 refuse() {
-  printf '%s %s' "$1" "${2:-$url}"
+  printf '%s %s %s' "$1" "${3:-$url}" "${2:-}"
   exit 22
 }
 case $RA_MODE:$accept:$url in
@@ -363,31 +365,25 @@ twice:application/vnd.github+json:*/releases/tags/v1) echo '{"assets":[{"name":"
 ok:application/octet-stream:*/releases/assets/42) echo payload >"$out" ;;
 flaky:application/octet-stream:*/releases/assets/42)
   # The release, then the asset: refused twice, then served.
-  if [ "$asked" -lt 4 ]; then refuse 618 'https://assets.example/blob?sig=SECRET'; fi
+  if [ "$asked" -lt 4 ]; then refuse 618 '' 'https://assets.example/blob?sig=SECRET'; fi
   echo payload >"$out"
   ;;
-never:application/octet-stream:*/releases/assets/42) refuse 618 'https://assets.example/blob?sig=SECRET' ;;
+never:application/octet-stream:*/releases/assets/42) refuse 618 '' 'https://assets.example/blob?sig=SECRET' ;;
 later:application/octet-stream:*/releases/assets/42)
-  if [ "$asked" -lt 3 ]; then
-    printf 'HTTP/2 503\r\nRetry-After: 7\r\n\r\n' >"$headers"
-    refuse 503
-  fi
+  if [ "$asked" -lt 3 ]; then refuse 503 7; fi
   echo payload >"$out"
   ;;
-muchlater:application/octet-stream:*/releases/assets/42)
-  printf 'HTTP/2 503\r\nretry-after: 600\r\n\r\n' >"$headers"
-  refuse 503
-  ;;
+after-*:application/octet-stream:*/releases/assets/42) refuse 503 "$RA_AFTER" ;;
 *) refuse 404 ;;
 esac
-printf '200 %s' "$url"
+printf '200 %s ' "$url"
 SH
 chmod +x "$tmp/ra/bin/curl" "$tmp/ra/bin/sleep"
 ra() {
   local mode=$1
   shift
   rm -f "$tmp/ra/log" "$tmp/ra/log.sleep" "$tmp/ra/out"
-  env PATH="$tmp/ra/bin:$PATH" RA_MODE="$mode" RA_LOG="$tmp/ra/log" RELEASE_ASSET_WAIT=0 "$@" \
+  env PATH="$tmp/ra/bin:$PATH" RA_MODE="$mode" RA_LOG="$tmp/ra/log" "$@" \
     bash "$root/scripts/release-asset.sh" o/r v1 tool "$tmp/ra/out" >"$tmp/ra/said" 2>&1
 }
 ra_release='yes application/vnd.github+json https://api.github.com/repos/o/r/releases/tags/v1'
@@ -395,19 +391,24 @@ ra_asset='yes application/octet-stream https://api.github.com/repos/o/r/releases
 ra ok GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh failed a download that answered"; }
 [ "$(cat "$tmp/ra/out")" = payload ] || fail "release-asset.sh didn't write the asset"
 [ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't ask the API, with the token, for the release and then its asset's bytes"; }
-[ ! -e "$tmp/ra/out.headers" ] && [ ! -e "$tmp/ra/out.release" ] || fail "release-asset.sh left a file of its own behind"
+[ "$(ls "$tmp/ra")" = $'bin\nlog\nout\nsaid' ] || { ls "$tmp/ra"; fail "release-asset.sh left a file of its own behind"; }
 ra flaky GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh gave up on a status that passed"; }
 [ "$(cat "$tmp/ra/out")" = payload ] || fail "release-asset.sh didn't write the asset it got on a later try"
 [ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset"$'\n'"$ra_asset"$'\n'"$ra_asset" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't try the asset again"; }
-[ "$(cat "$tmp/ra/log.sleep")" = $'0\n0' ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh didn't wait RELEASE_ASSET_WAIT between tries"; }
+[ "$(cat "$tmp/ra/log.sleep")" = $'3\n3' ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh didn't wait three seconds between tries"; }
 if ra never GH_TOKEN=tok; then fail "release-asset.sh passed a download that failed"; fi
 [ "$(wc -l <"$tmp/ra/log")" -eq 6 ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't stop after five tries"; }
 grep -q 'error::.*HTTP 618 from assets.example$' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh didn't name the status and the host"; }
 if grep -q 'SECRET' "$tmp/ra/said"; then fail "release-asset.sh printed a redirect's query string"; fi
 ra later GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh gave up on an answer that asked it to wait"; }
 [ "$(cat "$tmp/ra/log.sleep")" = 7 ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh didn't wait as long as Retry-After asked"; }
-if ra muchlater GH_TOKEN=tok; then fail "release-asset.sh passed a download that failed"; fi
-[ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset" ] && [ ! -e "$tmp/ra/log.sleep" ] || { cat "$tmp/ra/log"; fail "release-asset.sh waited for, or asked again after, a Retry-After of ten minutes"; }
+ra after-short GH_TOKEN=tok RA_AFTER=2 && fail "release-asset.sh passed a download that failed"
+[ "$(sort -u "$tmp/ra/log.sleep")" = 3 ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh waited less than its own three seconds for a Retry-After of two"; }
+for after in 61 600 1234567890 'Wed, 02 Dec 2026 07:28:00 GMT' soon -1 7.5; do
+  if ra after-long GH_TOKEN=tok RA_AFTER="$after"; then fail "release-asset.sh passed a download that failed"; fi
+  [ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset" ] && [ ! -e "$tmp/ra/log.sleep" ] || { cat "$tmp/ra/log"; fail "release-asset.sh waited for, or asked again after, a Retry-After of '$after'"; }
+  if grep -qF -- "$after" "$tmp/ra/said"; then fail "release-asset.sh printed what a Retry-After said"; fi
+done
 for status in 401 403 404 429; do
   if ra "stop-$status" GH_TOKEN=tok; then fail "release-asset.sh passed a request answered $status"; fi
   [ "$(cat "$tmp/ra/log")" = "$ra_release" ] || { cat "$tmp/ra/log"; fail "release-asset.sh asked again after a $status"; }
