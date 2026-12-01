@@ -243,7 +243,13 @@ stay with Ansible.
 - `cooldown: default-days: 3` set explicitly on every ecosystem, Docker
   included (it is Dependabot's default anyway, measured from the tag's last
   push); security updates skip it.
-- Docker images grouped into one PR per directory.
+- No Docker group: every image gets a pull request of its own. The gate
+  ages each image by itself, so a group waits for its youngest member, and
+  again whenever one of them moves (sadbox/ci's tool images, as one group,
+  were rewritten on six of the nine days to 2026-11-30). One image the
+  gate does not accept sends a whole group to a person, and reverting one
+  image reverts the rest. An entry with more than five images raises
+  `open-pull-requests-limit` to cover them.
 - Reviewed and merged by the dep-review gate (sadbox/dep-review). The gate
   treats `actions.lock` as a dependency change: a PR whose lockfile diff
   goes beyond the entries for the action it bumps goes to a human.
@@ -322,9 +328,9 @@ stay with Ansible.
   - Typst is one static binary copied from upstream's `ghcr.io/typst/typst`
     (Alpine-based, pinned `tag@sha256:<digest>`), so Dependabot moves it.
     The dep-review gate doesn't allowlist that image, so each bump goes to
-    a person, who reads the PR's visual diff. It is a Dependabot group of
-    its own (two Docker PRs for one directory), so a bump waiting for that
-    person doesn't hold back Go and Debian.
+    a person, who reads the PR's visual diff. Like every image it has a
+    pull request of its own, so a bump waiting for that person doesn't
+    hold back Go and Debian.
   - A third, immutable tag,
     `typst-<version>-<hash of the Dockerfile and the generator's source>`:
     `./kys` finds the image by it.
