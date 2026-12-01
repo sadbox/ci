@@ -315,4 +315,62 @@ gwf 'jobs:' '  docker:' '    uses: ./.github/workflows/go.yml' '    with:' '    
 gw "$tmp/gw" || { cat "$tmp/gw.log"; fail "go-workflow: an expression should count as covering every module"; }
 grep -q 'notice' "$tmp/gw.log" || fail "go-workflow: no notice for an expression"
 
+# release-asset.sh, with a stand-in for curl that records each request and
+# answers as RA_MODE says: the asset is asked of the API with the token,
+# never of the release's download URL on github.com; a request that fails
+# names the status and the host and nothing more of the URL; a release
+# without the asset, or with two of that name, and an empty token fail.
+mkdir -p "$tmp/ra/bin"
+cat >"$tmp/ra/bin/curl" <<'SH'
+#!/usr/bin/env bash
+out='' url='' auth=no
+while [ $# -gt 0 ]; do
+  case $1 in
+  -o) out=$2 && shift ;;
+  -H) if [ "$2" = "Authorization: Bearer tok" ]; then auth=yes; fi && shift ;;
+  -w | --proto | --retry | --retry-delay | --max-time) shift ;;
+  https://*) url=$1 ;;
+  esac
+  shift
+done
+echo "$auth $url" >>"$RA_LOG"
+case $RA_MODE:$url in
+ok:*/releases/tags/v1 | fail-asset:*/releases/tags/v1) echo '{"assets":[{"name":"other","id":7},{"name":"tool","id":42}]}' >"$out" ;;
+none:*/releases/tags/v1) echo '{"assets":[{"name":"other","id":7}]}' >"$out" ;;
+twice:*/releases/tags/v1) echo '{"assets":[{"name":"tool","id":41},{"name":"tool","id":42}]}' >"$out" ;;
+ok:*/releases/assets/42) echo payload >"$out" ;;
+fail-asset:*/releases/assets/42)
+  printf '618 https://assets.example/blob?sig=SECRET'
+  exit 22
+  ;;
+*)
+  printf '404 %s' "$url"
+  exit 22
+  ;;
+esac
+printf '200 %s' "$url"
+SH
+chmod +x "$tmp/ra/bin/curl"
+ra() {
+  local mode=$1
+  shift
+  rm -f "$tmp/ra/log" "$tmp/ra/out"
+  env PATH="$tmp/ra/bin:$PATH" RA_MODE="$mode" RA_LOG="$tmp/ra/log" "$@" \
+    bash "$root/scripts/release-asset.sh" o/r v1 tool "$tmp/ra/out" >"$tmp/ra/said" 2>&1
+}
+ra ok GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh failed a download that answered"; }
+[ "$(cat "$tmp/ra/out")" = payload ] || fail "release-asset.sh didn't write the asset"
+want=$'yes https://api.github.com/repos/o/r/releases/tags/v1\nyes https://api.github.com/repos/o/r/releases/assets/42'
+[ "$(cat "$tmp/ra/log")" = "$want" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't ask the API, with the token, for the release and then its asset"; }
+if ra fail-asset GH_TOKEN=tok; then fail "release-asset.sh passed a download that failed"; fi
+grep -q 'HTTP 618 from assets.example$' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh didn't name the status and the host"; }
+if grep -q 'SECRET' "$tmp/ra/said"; then fail "release-asset.sh printed a redirect's query string"; fi
+for mode in none twice; do
+  if ra "$mode" GH_TOKEN=tok; then fail "release-asset.sh passed a release with $mode of the asset"; fi
+  grep -q 'no single asset named tool' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh ($mode) didn't say the asset is missing"; }
+  [ ! -e "$tmp/ra/out" ] || fail "release-asset.sh ($mode) wrote an asset"
+done
+if ra ok GH_TOKEN=; then fail "release-asset.sh ran without a token"; fi
+[ ! -e "$tmp/ra/log" ] || fail "release-asset.sh made a request without a token"
+
 echo "selftest: ok"
