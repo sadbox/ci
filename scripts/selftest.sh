@@ -37,13 +37,14 @@ want='  - package-ecosystem: "docker"
     open-pull-requests-limit: 12'
 got=$(awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on && NF && $1 !~ /^#/' .github/dependabot.yml)
 [ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 12)"
-# No second entry for docker, with the key or the value quoted or not.
-entries=$(grep -cE "^[[:space:]]*-[[:space:]]*[\"']?package-ecosystem[\"']?[[:space:]]*:[[:space:]]*[\"']?docker[\"']?[[:space:]]*(#.*)?\$" .github/dependabot.yml)
+# No second entry for docker: the key first in its entry or not, the key
+# or the value quoted or not.
+entries=$(grep -cE "^[[:space:]]*(-[[:space:]]*)?[\"']?package-ecosystem[\"']?[[:space:]]*:[[:space:]]*[\"']?docker[\"']?[[:space:]]*(#.*)?\$" .github/dependabot.yml || true)
 [ "$entries" -eq 1 ] || fail "dependabot.yml has $entries docker entries, not one"
 # What Dependabot reads images from, in those two directories themselves:
 # each has its Dockerfile and no other manifest.
 for d in tools testdata/gosvc; do
-  manifests=$(git ls-files "$d" | grep -vE "^$d/.*/" | grep -iE '(dockerfile|containerfile|\.ya?ml$)')
+  manifests=$(git ls-files "$d" | grep -vE "^$d/.*/" | grep -iE '(dockerfile|containerfile|\.ya?ml$)' || true)
   [ "$manifests" = "$d/Dockerfile" ] || fail "$d has more than its one Dockerfile for Dependabot to read: count the images it finds there"
 done
 # Every stage that names an image by digest counts, with or without
