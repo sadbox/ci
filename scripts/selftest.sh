@@ -317,29 +317,51 @@ grep -q 'notice' "$tmp/gw.log" || fail "go-workflow: no notice for an expression
 
 # release-asset.sh, with a stand-in for curl that records each request and
 # answers as RA_MODE says: the asset is asked of the API with the token,
-# never of the release's download URL on github.com; a request that fails
-# names the status and the host and nothing more of the URL; a release
-# without the asset, or with two of that name, and an empty token fail.
+# as JSON for the release and as bytes for the asset, never of the
+# release's download URL on github.com; a status that may pass is tried
+# again and a rate limit is not; a request that fails names the status and
+# the host and nothing more of the URL; a release without the asset, or
+# with two of that name, and an empty token fail.
 mkdir -p "$tmp/ra/bin"
 cat >"$tmp/ra/bin/curl" <<'SH'
 #!/usr/bin/env bash
-out='' url='' auth=no
+out='' url='' auth=no accept=''
 while [ $# -gt 0 ]; do
   case $1 in
   -o) out=$2 && shift ;;
-  -H) if [ "$2" = "Authorization: Bearer tok" ]; then auth=yes; fi && shift ;;
-  -w | --proto | --retry | --retry-delay | --max-time) shift ;;
+  -H)
+    case $2 in
+    "Authorization: Bearer tok") auth=yes ;;
+    "Accept: "*) accept=${2#Accept: } ;;
+    esac
+    shift
+    ;;
+  -w | --proto | --max-time) shift ;;
   https://*) url=$1 ;;
   esac
   shift
 done
-echo "$auth $url" >>"$RA_LOG"
-case $RA_MODE:$url in
-ok:*/releases/tags/v1 | fail-asset:*/releases/tags/v1) echo '{"assets":[{"name":"other","id":7},{"name":"tool","id":42}]}' >"$out" ;;
-none:*/releases/tags/v1) echo '{"assets":[{"name":"other","id":7}]}' >"$out" ;;
-twice:*/releases/tags/v1) echo '{"assets":[{"name":"tool","id":41},{"name":"tool","id":42}]}' >"$out" ;;
-ok:*/releases/assets/42) echo payload >"$out" ;;
-fail-asset:*/releases/assets/42)
+echo "$auth $accept $url" >>"$RA_LOG"
+asked=$(wc -l <"$RA_LOG")
+release='{"assets":[{"name":"other","id":7},{"name":"tool","id":42}]}'
+case $RA_MODE:$accept:$url in
+limited:*)
+  printf '403 %s' "$url"
+  exit 22
+  ;;
+none:application/vnd.github+json:*/releases/tags/v1) echo '{"assets":[{"name":"other","id":7}]}' >"$out" ;;
+twice:application/vnd.github+json:*/releases/tags/v1) echo '{"assets":[{"name":"tool","id":41},{"name":"tool","id":42}]}' >"$out" ;;
+*:application/vnd.github+json:*/releases/tags/v1) echo "$release" >"$out" ;;
+ok:application/octet-stream:*/releases/assets/42) echo payload >"$out" ;;
+flaky:application/octet-stream:*/releases/assets/42)
+  # The release, then the asset: refused twice, then served.
+  if [ "$asked" -lt 4 ]; then
+    printf '618 https://assets.example/blob?sig=SECRET'
+    exit 22
+  fi
+  echo payload >"$out"
+  ;;
+never:application/octet-stream:*/releases/assets/42)
   printf '618 https://assets.example/blob?sig=SECRET'
   exit 22
   ;;
@@ -355,16 +377,23 @@ ra() {
   local mode=$1
   shift
   rm -f "$tmp/ra/log" "$tmp/ra/out"
-  env PATH="$tmp/ra/bin:$PATH" RA_MODE="$mode" RA_LOG="$tmp/ra/log" "$@" \
+  env PATH="$tmp/ra/bin:$PATH" RA_MODE="$mode" RA_LOG="$tmp/ra/log" RELEASE_ASSET_WAIT=0 "$@" \
     bash "$root/scripts/release-asset.sh" o/r v1 tool "$tmp/ra/out" >"$tmp/ra/said" 2>&1
 }
+ra_release='yes application/vnd.github+json https://api.github.com/repos/o/r/releases/tags/v1'
+ra_asset='yes application/octet-stream https://api.github.com/repos/o/r/releases/assets/42'
 ra ok GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh failed a download that answered"; }
 [ "$(cat "$tmp/ra/out")" = payload ] || fail "release-asset.sh didn't write the asset"
-want=$'yes https://api.github.com/repos/o/r/releases/tags/v1\nyes https://api.github.com/repos/o/r/releases/assets/42'
-[ "$(cat "$tmp/ra/log")" = "$want" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't ask the API, with the token, for the release and then its asset"; }
-if ra fail-asset GH_TOKEN=tok; then fail "release-asset.sh passed a download that failed"; fi
-grep -q 'HTTP 618 from assets.example$' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh didn't name the status and the host"; }
+[ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't ask the API, with the token, for the release and then its asset's bytes"; }
+ra flaky GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh gave up on a status that passed"; }
+[ "$(cat "$tmp/ra/out")" = payload ] || fail "release-asset.sh didn't write the asset it got on a later try"
+[ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset"$'\n'"$ra_asset"$'\n'"$ra_asset" ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't try the asset again"; }
+if ra never GH_TOKEN=tok; then fail "release-asset.sh passed a download that failed"; fi
+[ "$(wc -l <"$tmp/ra/log")" -eq 6 ] || { cat "$tmp/ra/log"; fail "release-asset.sh didn't stop after five tries"; }
+grep -q 'error::.*HTTP 618 from assets.example$' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh didn't name the status and the host"; }
 if grep -q 'SECRET' "$tmp/ra/said"; then fail "release-asset.sh printed a redirect's query string"; fi
+if ra limited GH_TOKEN=tok; then fail "release-asset.sh passed a refused request"; fi
+[ "$(cat "$tmp/ra/log")" = "$ra_release" ] || { cat "$tmp/ra/log"; fail "release-asset.sh asked again after a 403 (the rate limit)"; }
 for mode in none twice; do
   if ra "$mode" GH_TOKEN=tok; then fail "release-asset.sh passed a release with $mode of the asset"; fi
   grep -q 'no single asset named tool' "$tmp/ra/said" || { cat "$tmp/ra/said"; fail "release-asset.sh ($mode) didn't say the asset is missing"; }
