@@ -17,38 +17,28 @@ for t in actionlint zizmor shellcheck hadolint ruff osv-scanner uv node tofu tfl
 done
 if bash scripts/tool-image.sh nonesuch 2>/dev/null; then fail "tool-image.sh found a stage that doesn't exist"; fi
 
-# .github/dependabot.yml: Docker images are not grouped (STANDARDS.md,
-# Dependabot), and the entry's open-pull-requests-limit covers every image
-# in its directories, or Dependabot holds back the ones over the limit.
-# Read line by line: the entry from its package-ecosystem line to the next.
-dependabot_docker() {
-  awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on' "$1"
-}
-docker_policy() {
-  local entry limit images=0 dir
-  entry=$(dependabot_docker "$1/.github/dependabot.yml")
-  [ -n "$entry" ] || { echo "no docker entry"; return 1; }
-  if grep -qE '^ +groups:' <<<"$entry"; then echo "the docker entry has a group"; return 1; fi
-  while IFS= read -r dir; do
-    images=$((images + $(grep -cE '^FROM [^ ]+@sha256:' "$1/$dir/Dockerfile")))
-  done < <(sed -n 's|^ *- "/\(.*\)"$|\1|p; s|^ *directory: "/\(.*\)"$|\1|p' <<<"$entry")
-  limit=$(sed -n 's/^ *open-pull-requests-limit: *\([0-9][0-9]*\)$/\1/p' <<<"$entry")
-  [ "$images" -gt 0 ] || { echo "no pinned image found in the entry's directories"; return 1; }
-  # Without the key Dependabot opens five at most.
-  if [ "${limit:-5}" -lt "$images" ]; then
-    echo "open-pull-requests-limit (${limit:-unset, so 5}) is below the $images images"
-    return 1
-  fi
-}
-said=$(docker_policy .) || fail "dependabot.yml: $said"
-mkdir -p "$tmp/dp/.github" "$tmp/dp/tools" "$tmp/dp/testdata/gosvc"
-cp tools/Dockerfile "$tmp/dp/tools/" && cp testdata/gosvc/Dockerfile "$tmp/dp/testdata/gosvc/"
-sed 's/^    open-pull-requests-limit: .*$/    groups:\n      docker:\n        patterns: ["*"]/' .github/dependabot.yml >"$tmp/dp/.github/dependabot.yml"
-if docker_policy "$tmp/dp" >/dev/null; then fail "selftest passed a Docker group in dependabot.yml"; fi
-sed '/^    open-pull-requests-limit: /d' .github/dependabot.yml >"$tmp/dp/.github/dependabot.yml"
-if docker_policy "$tmp/dp" >/dev/null; then fail "selftest passed twelve images under the limit of five that Dependabot has by itself"; fi
-sed 's/^    open-pull-requests-limit: .*$/    open-pull-requests-limit: 11/' .github/dependabot.yml >"$tmp/dp/.github/dependabot.yml"
-if docker_policy "$tmp/dp" >/dev/null; then fail "selftest passed a limit one below the images"; fi
+# .github/dependabot.yml's Docker entry, to the letter: no group
+# (STANDARDS.md, Dependabot), one entry, and a limit that covers every
+# pinned image in its two directories, or Dependabot holds back the ones
+# over it. This reads no YAML: whatever else the entry says, another
+# directory, a second Docker entry or a group, is not these lines and
+# fails here, so the entry and this change together.
+want='  - package-ecosystem: "docker"
+    directories:
+      - "/tools"
+      - "/testdata/gosvc"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 12'
+got=$(awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on && NF && $1 !~ /^#/' .github/dependabot.yml)
+[ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 12)"
+for d in tools testdata/gosvc; do
+  [ "$(git ls-files "$d" | grep -ci dockerfile)" -eq 1 ] || fail "$d has more than its one Dockerfile: count the images Dependabot finds there"
+done
+images=$(cat tools/Dockerfile testdata/gosvc/Dockerfile | grep -cE '^FROM [^ ]+@sha256:')
+[ "$images" -ge 1 ] && [ "$images" -le 12 ] || fail "dependabot.yml: open-pull-requests-limit 12 does not cover the $images pinned Docker images"
 
 # gofmt: an unformatted file fails; vendor/, testdata/ and dot directories
 # are left alone.
