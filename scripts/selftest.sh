@@ -402,9 +402,13 @@ grep -q 'error::.*HTTP 618 from assets.example$' "$tmp/ra/said" || { cat "$tmp/r
 if grep -q 'SECRET' "$tmp/ra/said"; then fail "release-asset.sh printed a redirect's query string"; fi
 ra later GH_TOKEN=tok || { cat "$tmp/ra/said"; fail "release-asset.sh gave up on an answer that asked it to wait"; }
 [ "$(cat "$tmp/ra/log.sleep")" = 7 ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh didn't wait as long as Retry-After asked"; }
-ra after-short GH_TOKEN=tok RA_AFTER=2 && fail "release-asset.sh passed a download that failed"
-[ "$(sort -u "$tmp/ra/log.sleep")" = 3 ] || { cat "$tmp/ra/log.sleep"; fail "release-asset.sh waited less than its own three seconds for a Retry-After of two"; }
-for after in 61 600 1234567890 'Wed, 02 Dec 2026 07:28:00 GMT' soon -1 7.5; do
+# Whole seconds, zero-padded or not: the longer of that and three.
+for after in 2:3 0:3 00:3 007:7 08:8 60:60 0060:60; do
+  if ra after-short GH_TOKEN=tok RA_AFTER="${after%:*}"; then fail "release-asset.sh passed a download that failed"; fi
+  [ "$(sort -u "$tmp/ra/log.sleep")" = "${after#*:}" ] && [ "$(wc -l <"$tmp/ra/log")" -eq 6 ] ||
+    { cat "$tmp/ra/log.sleep"; fail "release-asset.sh: a Retry-After of ${after%:*} should wait ${after#*:}s before each of five tries"; }
+done
+for after in 61 061 600 1234567890 'Wed, 02 Dec 2026 07:28:00 GMT' soon -1 7.5; do
   if ra after-long GH_TOKEN=tok RA_AFTER="$after"; then fail "release-asset.sh passed a download that failed"; fi
   [ "$(cat "$tmp/ra/log")" = "$ra_release"$'\n'"$ra_asset" ] && [ ! -e "$tmp/ra/log.sleep" ] || { cat "$tmp/ra/log"; fail "release-asset.sh waited for, or asked again after, a Retry-After of '$after'"; }
   if grep -qF -- "$after" "$tmp/ra/said"; then fail "release-asset.sh printed what a Retry-After said"; fi

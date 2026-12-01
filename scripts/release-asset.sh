@@ -34,7 +34,8 @@ api=https://api.github.com/repos/$repo
 # when that is more, in whole seconds up to a minute. A Retry-After that
 # says anything else (longer, a date, something unreadable) is not waited
 # for and not overridden: the request is not tried again. curl reads the
-# header (%header{}, the last response's), not this script.
+# header (%header{}, the last response's), not this script; one that is
+# there and empty reads as none, and gets the three seconds.
 get() {
   local url=$1 accept=$2 to=$3 said code rest host after try wait
   for try in 1 2 3 4 5; do
@@ -56,11 +57,13 @@ get() {
     esac
     wait=3
     if [ -n "$after" ]; then
-      if [[ ! $after =~ ^[0-9]{1,2}$ ]] || [ "$after" -gt 60 ]; then
+      # Leading zeroes are not part of the number; two digits are all
+      # that can be a minute or less.
+      if [[ ! $after =~ ^0*([0-9]{1,2})$ ]] || [ "${BASH_REMATCH[1]}" -gt 60 ]; then
         echo "::warning::release-asset.sh: $host sent a Retry-After this does not wait for" >&2
         break
       fi
-      if [ "$after" -gt "$wait" ]; then wait=$after; fi
+      if [ "${BASH_REMATCH[1]}" -gt "$wait" ]; then wait=${BASH_REMATCH[1]}; fi
     fi
     if [ "$try" -lt 5 ]; then sleep "$wait"; fi
   done
