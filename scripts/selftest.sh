@@ -34,10 +34,17 @@ want='  - package-ecosystem: "docker"
     open-pull-requests-limit: 12'
 got=$(awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on && NF && $1 !~ /^#/' .github/dependabot.yml)
 [ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 12)"
+# One entry names docker, however it is quoted.
+[ "$(grep -v '^ *#' .github/dependabot.yml | grep -c 'package-ecosystem:.*docker')" -eq 1 ] || fail "dependabot.yml has more than one docker entry"
+# The files Dependabot reads images from in those directories: each has
+# its Dockerfile and nothing else it would read.
 for d in tools testdata/gosvc; do
-  [ "$(git ls-files "$d" | grep -ci dockerfile)" -eq 1 ] || fail "$d has more than its one Dockerfile: count the images Dependabot finds there"
+  if [ "$(git ls-files "$d" | grep -ciE '(dockerfile|containerfile|\.ya?ml$)')" -ne 1 ] || ! git ls-files --error-unmatch "$d/Dockerfile" >/dev/null 2>&1; then
+    fail "$d has more than its one Dockerfile for Dependabot to read: count the images it finds there"
+  fi
 done
-images=$(cat tools/Dockerfile testdata/gosvc/Dockerfile | grep -cE '^FROM [^ ]+@sha256:')
+# A stage that names an image by digest, with or without --platform.
+images=$(cat tools/Dockerfile testdata/gosvc/Dockerfile | grep -ciE '^[[:space:]]*FROM[[:space:]].*@sha256:')
 [ "$images" -ge 1 ] && [ "$images" -le 12 ] || fail "dependabot.yml: open-pull-requests-limit 12 does not cover the $images pinned Docker images"
 
 # gofmt: an unformatted file fails; vendor/, testdata/ and dot directories
