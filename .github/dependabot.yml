@@ -13,7 +13,8 @@ updates:
       default-days: 3
 
   # The tool images lint.yml runs (tools/Dockerfile), and the fixture's
-  # golang and distroless bases. One PR per directory.
+  # golang and distroless bases. One PR per image, no group (STANDARDS.md,
+  # Dependabot): twelve images, so the limit is above Dependabot's five.
   - package-ecosystem: "docker"
     directories:
       - "/tools"
@@ -22,9 +23,7 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 3
-    groups:
-      docker:
-        patterns: ["*"]
+    open-pull-requests-limit: 12
 
   # golangci-lint and govulncheck (tools/go's tool directives).
   - package-ecosystem: "gomod"

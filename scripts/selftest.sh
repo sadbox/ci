@@ -17,6 +17,42 @@ for t in actionlint zizmor shellcheck hadolint ruff osv-scanner uv node tofu tfl
 done
 if bash scripts/tool-image.sh nonesuch 2>/dev/null; then fail "tool-image.sh found a stage that doesn't exist"; fi
 
+# .github/dependabot.yml's Docker entry, to the letter: no group
+# (STANDARDS.md, Dependabot) and a limit that covers every pinned image in
+# its two directories, or Dependabot holds back the ones over it.
+#
+# A tripwire for the edits that would undo that here (the group comes
+# back, a directory or an image is added and the limit is not raised), not
+# a reading of the file as Dependabot reads it: there is no YAML parser to
+# read it with. It knows the one entry this repository has, in block
+# style, and fails on any other, so the entry and this change together.
+want='  - package-ecosystem: "docker"
+    directories:
+      - "/tools"
+      - "/testdata/gosvc"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 12'
+got=$(awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on && NF && $1 !~ /^#/' .github/dependabot.yml)
+[ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 12)"
+# No second entry for docker: the key first in its entry or not, the key
+# or the value quoted or not.
+entries=$(grep -cE "^[[:space:]]*(-[[:space:]]*)?[\"']?package-ecosystem[\"']?[[:space:]]*:[[:space:]]*[\"']?docker[\"']?[[:space:]]*(#.*)?\$" .github/dependabot.yml || true)
+[ "$entries" -eq 1 ] || fail "dependabot.yml has $entries docker entries, not one"
+# What Dependabot reads images from, in those two directories themselves:
+# each has its Dockerfile and no other manifest.
+for d in tools testdata/gosvc; do
+  manifests=$(git ls-files "$d" | grep -vE "^$d/.*/" | grep -iE '(dockerfile|containerfile|\.ya?ml$)' || true)
+  [ "$manifests" = "$d/Dockerfile" ] || fail "$d has more than its one Dockerfile for Dependabot to read: count the images it finds there"
+done
+# Every stage that names an image by digest counts, with or without
+# --platform; an image named twice counts twice, which errs towards a
+# limit that is too high.
+images=$(cat tools/Dockerfile testdata/gosvc/Dockerfile | grep -ciE '^[[:space:]]*FROM[[:space:]].*@sha256:')
+[ "$images" -ge 1 ] && [ "$images" -le 12 ] || fail "dependabot.yml: open-pull-requests-limit 12 does not cover the $images pinned Docker images"
+
 # gofmt: an unformatted file fails; vendor/, testdata/ and dot directories
 # are left alone.
 mkdir -p "$tmp/mod/vendor/x" "$tmp/mod/testdata" "$tmp/mod/.hidden"
