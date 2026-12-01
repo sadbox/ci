@@ -29,13 +29,16 @@ api=https://api.github.com/repos/$repo
 # Not tried again: 401, 403, 404 and 429. Those are the token, the rate
 # limit (GitHub asks a client to stop until it resets) or a release that is
 # not there, and asking again changes none of them. Anything else is: a
-# server's error, no answer at all, and a status nobody documents.
+# server's error, no answer at all, and a status nobody documents. The
+# wait before the next try is the answer's Retry-After when that is
+# longer, and a server that asks for more than a minute is not waited for.
 get() {
-  local url=$1 accept=$2 to=$3 said code host try
+  local url=$1 accept=$2 to=$3 said code host try wait after
   for try in 1 2 3 4 5; do
-    if said=$(curl -sSL --fail --proto '=https' --max-time 120 \
+    if said=$(curl -sSL --fail --proto '=https' --max-time 120 -D "$to.headers" \
       -H "Authorization: Bearer $GH_TOKEN" -H "Accept: $accept" \
       -o "$to" -w '%{http_code} %{url_effective}' "$url"); then
+      rm -f "$to.headers"
       return 0
     fi
     code=${said%% *}
@@ -45,8 +48,18 @@ get() {
     case $code in
     401 | 403 | 404 | 429) break ;;
     esac
-    if [ "$try" -lt 5 ]; then sleep "${RELEASE_ASSET_WAIT:-3}"; fi
+    wait=${RELEASE_ASSET_WAIT:-3}
+    after=$(tr -d '\r' <"$to.headers" 2>/dev/null | awk 'tolower($1) == "retry-after:" { v = $2 } END { print v }')
+    if [[ $after =~ ^[0-9]{1,9}$ ]]; then
+      if [ "$after" -gt 60 ]; then
+        echo "::warning::release-asset.sh: ${host%%/*} asks for ${after}s before another try" >&2
+        break
+      fi
+      if [ "$after" -gt "$wait" ]; then wait=$after; fi
+    fi
+    if [ "$try" -lt 5 ]; then sleep "$wait"; fi
   done
+  rm -f "$to.headers"
   echo "::error::release-asset.sh: $repo $tag $name: HTTP $code from ${host%%/*}" >&2
   return 1
 }
