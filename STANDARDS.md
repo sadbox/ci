@@ -243,16 +243,26 @@ stay with Ansible.
 - `cooldown: default-days: 3` set explicitly on every ecosystem, Docker
   included (it is Dependabot's default anyway, measured from the tag's last
   push); security updates skip it.
-- No Docker group: every image gets a pull request of its own. The gate
-  ages each image by itself, so a group waits for its youngest member, and
-  again whenever one of them moves (sadbox/ci's tool images, as one group,
-  were rewritten on six of the nine days to 2026-11-30). One image the
-  gate does not accept sends a whole group to a person, and reverting one
-  image reverts the rest. An entry with more than five images raises
-  `open-pull-requests-limit` to cover them.
+- No group for convenience: every image and every action gets a pull
+  request of its own. The gate ages each update by itself, so a group waits
+  for its youngest member, and again whenever one of them moves
+  (sadbox/ci's tool images, as one group, were rewritten on six of the nine
+  days to 2026-11-30). One update the gate does not accept sends a whole
+  group to a person, and reverting one reverts the rest. An entry with more
+  than five images raises `open-pull-requests-limit` to cover them. A group
+  is only for modules that are released together and build or lock only at
+  matching versions (OpenTelemetry, the AWS SDK, tailwindcss and its
+  plugins), and its comment says so.
 - Reviewed and merged by the dep-review gate (sadbox/dep-review). The gate
   treats `actions.lock` as a dependency change: a PR whose lockfile diff
   goes beyond the entries for the action it bumps goes to a human.
+- Separate pull requests that change one file (two images of a Dockerfile)
+  merge one at a time: the gate holds the next while the default branch
+  has changed that file, and asks Dependabot to rebase it, up to three
+  times for a head. Dependabot takes that command from a user and from no
+  app, so the gate asks with a token of the owner's:
+  `DEP_REVIEW_REBASE_TOKEN` in the repository's `dep-review` environment,
+  set with the gate's other secrets by homelab-configs' `tofu/github`.
 
 ## Repository settings
 
