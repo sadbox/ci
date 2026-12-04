@@ -569,6 +569,17 @@ mkdir -p "$tmp/lz/.github/workflows" "$tmp/lz-bin"
   # And with nothing wrong, the step passes.
   printf 'on:\n  workflow_run:\n    workflows: [dep-review-trigger]\n' >.github/workflows/dep-review.yaml
   PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1 || fail "lint.sh zizmor failed with nothing wrong"
+  # The second check failing (the stand-in fails for the ruby image, as a
+  # look-again caller with a bad name would) does not stop zizmor either.
+  printf 'on:\n  workflow_run:\n    workflows: [ci]\n' >.github/workflows/dep-review-look-again.yaml
+  git add -A .
+  rm docker.log
+  printf '#!/bin/sh\necho "$@" >>"%s/lz/docker.log"\ncase "$*" in *"%s"*) exit 1 ;; esac\n' "$tmp" "$(bash "$root/scripts/tool-image.sh" ruby)" >"$tmp/lz-bin/docker"
+  if PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1; then
+    fail "lint.sh zizmor passed although look-again-names.sh failed"
+  fi
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" ruby) /sadbox-ci/scripts/look-again-names.rb" docker.log || fail "lint.sh zizmor did not run look-again-names.rb"
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" zizmor) --offline" docker.log || fail "lint.sh zizmor did not run zizmor after look-again-names.sh failed"
 )
 
 echo "selftest: ok"
