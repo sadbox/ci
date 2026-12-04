@@ -53,20 +53,24 @@ zizmor)
   # configs/zizmor.yml ignores dangerous-triggers in dep-review.yaml for its
   # workflow_run, and dep-review-look-again.yaml does with a comment;
   # pull_request_target there must still fail.
-  bash "$ci/scripts/dep-review-triggers.sh"
+  # Neither check stops the other or zizmor: all three report, then the
+  # step fails.
+  status=0
+  bash "$ci/scripts/dep-review-triggers.sh" || status=1
   # That second caller waits for workflows by name, and GitHub says
   # nothing about a name no workflow has (look-again-names.rb).
-  bash "$ci/scripts/look-again-names.sh"
+  bash "$ci/scripts/look-again-names.sh" || status=1
   cfg=$(config "${ZIZMOR_CONFIG:-}" zizmor.yml zizmor.yml zizmor.yaml .github/zizmor.yml .github/zizmor.yaml)
   args=(--format=github)
   if [ -n "$cfg" ]; then args+=(--config "$cfg"); fi
   if [ "${ZIZMOR_ONLINE:-true}" = true ]; then
     # The job's read-only token: zizmor's online audits (known-vulnerable
     # actions, impostor commits, ref confusion) query the GitHub API.
-    run -e GH_TOKEN "$(image zizmor)" "${args[@]}" .
+    run -e GH_TOKEN "$(image zizmor)" "${args[@]}" . || status=1
   else
-    run "$(image zizmor)" --offline "${args[@]}" .
+    run "$(image zizmor)" --offline "${args[@]}" . || status=1
   fi
+  exit $status
   ;;
 
 actions-lock)

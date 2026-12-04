@@ -12,7 +12,9 @@
 #
 #   1. It is a plain name: none of the characters GitHub reads as a
 #      pattern there (* ? + ! [ ] \), since a pattern can also match the
-#      gate's own workflows, whose runs would then start each other.
+#      gate's own workflows, whose runs would then start each other. That
+#      also refuses a literal name with such a character, escaped or not:
+#      a workflow called "Build C++" cannot be waited for under that name.
 #   2. It is the name of one of the workflow files given: the `name:` of
 #      the file, or its path where it has none, which is what GitHub calls
 #      such a workflow.
@@ -22,7 +24,9 @@
 #      others (workflow_call) or only runs on the default branch never
 #      does, and the caller would wait for it for good.
 #
-# A list that is missing, empty or not a sequence of names fails too.
+# The list is one name or a sequence of names, as GitHub takes it. One
+# that is missing or empty fails too. YAML aliases are followed, each to
+# the node its anchor is on, before anything is read.
 #
 # The workflow files are the caller's to choose: lint passes the tracked
 # .yml and .yaml files directly in .github/workflows, the ones GitHub
@@ -42,9 +46,31 @@ def err(file, message)
   $failed = true
 end
 
-# The root mapping of a file's first document, or nil with an error.
+# Puts the node an alias stands for in the alias's place, throughout the
+# tree under node. The walk is in document order, a node before its
+# children and before the nodes after it, which is the order YAML defines
+# anchors in: an alias refers to the last anchor of its name before it.
+# One that refers to none is left as it is, and is then no name, no list
+# and no mapping to whatever reads it.
+def follow_aliases(node, anchors = {})
+  return unless node.respond_to?(:children) && node.children
+
+  node.children.each_index do |i|
+    child = node.children[i]
+    if child.is_a?(Psych::Nodes::Alias)
+      node.children[i] = anchors.fetch(child.anchor, child)
+    else
+      anchors[child.anchor] = child if child.respond_to?(:anchor) && child.anchor
+      follow_aliases(child, anchors)
+    end
+  end
+end
+
+# The root mapping of a file's first document, aliases followed, or nil
+# with an error.
 def root(file)
   doc = Psych.parse_file(file)
+  follow_aliases(doc) if doc
   node = doc && doc.root
   return node if node.is_a?(Psych::Nodes::Mapping)
 
@@ -94,14 +120,18 @@ again.each do |file|
   next unless (r = root(file))
 
   list = value(value(value(r, "on"), "workflow_run"), "workflows")
-  names = list.is_a?(Psych::Nodes::Sequence) ? list.children : []
-  if names.empty? || !names.all? { |n| n.is_a?(Psych::Nodes::Scalar) }
-    err(file, "on.workflow_run.workflows is not a list of workflow names")
+  names = case list
+          when Psych::Nodes::Sequence then list.children
+          when Psych::Nodes::Scalar then [list]
+          else []
+          end
+  if names.empty? || !names.all? { |n| n.is_a?(Psych::Nodes::Scalar) && !n.value.empty? }
+    err(file, "on.workflow_run.workflows is not a workflow name or a list of them")
     next
   end
   names.map(&:value).each do |name|
     if name =~ PATTERN
-      err(file, "waits for #{name.inspect}, which GitHub reads as a pattern: name each workflow in full")
+      err(file, "waits for #{name.inspect}, which has a character GitHub reads as a pattern (* ? + ! [ ] \\): name each workflow in full, by a name without one")
       next
     end
     found = named[name]

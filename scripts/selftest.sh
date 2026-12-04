@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # selftest.sh: the scripts' failure paths, which CI's fixtures (clean by
-# design) never reach. Run from the repository root, with Go on PATH.
+# design) never reach. Run from the repository root, with Go on PATH, and
+# a running docker for look-again-names.sh, which reads YAML in the ruby
+# tool image.
 set -euo pipefail
 
 root=$PWD
@@ -482,12 +484,17 @@ mkdir -p "$tmp/lan/.github/workflows"
     printf 'name: dep-review-look-again\non:\n  workflow_run: # zizmor: ignore[dangerous-triggers]\n    workflows: %s\n    types: [completed]\n  push:\n    branches: [main]\njobs: {}\n' "$1" >$wf/dep-review-look-again.yaml
     git add -A .
   }
+  # refused WHAT MESSAGE: the files as they are fail with MESSAGE.
+  refused() {
+    local out
+    git add -A .
+    if out=$(names); then fail "look-again-names.sh passed $1"; fi
+    case "$out" in *"$2"*) ;; *) fail "look-again-names.sh refused $1 for another reason: $out" ;; esac
+  }
   # refuses LIST MESSAGE: the caller waiting for LIST fails with MESSAGE.
   refuses() {
-    local out
     again "$1"
-    if out=$(names); then fail "look-again-names.sh passed workflows: $1"; fi
-    case "$out" in *"$2"*) ;; *) fail "look-again-names.sh refused workflows: $1 for another reason: $out" ;; esac
+    refused "workflows: $1" "$2"
   }
 
   # No such caller, or one git does not track: nothing to check, and no
@@ -513,12 +520,27 @@ mkdir -p "$tmp/lan/.github/workflows"
 
   refuses '[ci, test]' 'no workflow of this repository has that name'
   refuses '["ci*"]' 'reads as a pattern'
+  refuses '["Build C\\+\\+"]' 'reads as a pattern'
   refuses '[dep-review]' "is the gate's own workflow"
   refuses '[dep-review-look-again]' "is the gate's own workflow"
   refuses '[lint]' 'does not start on pull_request'
   refuses '[publish]' 'does not start on pull_request'
-  refuses '[]' 'is not a list of workflow names'
-  refuses 'ci' 'is not a list of workflow names'
+  refuses '[]' 'is not a workflow name or a list of them'
+  refuses '{ci: true}' 'is not a workflow name or a list of them'
+  # YAML aliases are followed: in the list, and in a workflow's name,
+  # whose anchor stands deeper in the file than the alias.
+  printf 'env:\n  x: &n aliased\nname: *n\non: [pull_request]\n' >$wf/aliased.yml
+  printf 'env:\n  x: &one ci\n  y: &list [*one, aliased]\non:\n  workflow_run:\n    workflows: *list\n' >$wf/dep-review-look-again.yaml
+  git add -A .
+  names >/dev/null || fail "look-again-names.sh did not follow aliases: $(names)"
+  printf 'env:\n  x: &one gone\non:\n  workflow_run:\n    workflows: [*one]\n' >$wf/dep-review-look-again.yaml
+  refused 'a missing workflow named through an alias' 'waits for a workflow named "gone"'
+  git rm -q -f --cached $wf/aliased.yml
+  rm $wf/aliased.yml
+  # One name without a list, as GitHub also takes it.
+  again 'ci'
+  names >/dev/null || fail "look-again-names.sh refused workflows: ci: $(names)"
+  refuses 'test' 'no workflow of this repository has that name'
   # A name that stands only in a comment or in another value is not in
   # the list.
   refuses $'[test] # [ci]\n    note: "workflows: [ci]"' 'no workflow of this repository has that name'
@@ -526,6 +548,27 @@ mkdir -p "$tmp/lan/.github/workflows"
   mkdir -p $wf/more
   printf 'name: test\non: [pull_request]\n' >$wf/more/test.yml
   refuses '[test]' 'no workflow of this repository has that name'
+)
+
+# lint.sh zizmor: the two checks of the gate's callers and zizmor all run,
+# then the step fails. Here the first check fails (pull_request_target in
+# the gate's caller), and zizmor, a stand-in docker that records what it
+# is asked to run, is still started.
+mkdir -p "$tmp/lz/.github/workflows" "$tmp/lz-bin"
+(
+  cd "$tmp/lz"
+  git init -q .
+  printf 'on:\n  workflow_run:\n    workflows: [dep-review-trigger]\n  pull_request_target:\n' >.github/workflows/dep-review.yaml
+  git add -A .
+  printf '#!/bin/sh\necho "$@" >>"%s/lz/docker.log"\n' "$tmp" >"$tmp/lz-bin/docker"
+  chmod +x "$tmp/lz-bin/docker"
+  if PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1; then
+    fail "lint.sh zizmor passed although dep-review-triggers.sh failed"
+  fi
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" zizmor) --offline" docker.log 2>/dev/null || fail "lint.sh zizmor did not run zizmor after dep-review-triggers.sh failed"
+  # And with nothing wrong, the step passes.
+  printf 'on:\n  workflow_run:\n    workflows: [dep-review-trigger]\n' >.github/workflows/dep-review.yaml
+  PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1 || fail "lint.sh zizmor failed with nothing wrong"
 )
 
 echo "selftest: ok"

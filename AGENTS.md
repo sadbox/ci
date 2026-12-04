@@ -20,7 +20,7 @@ commit, so a change here is a change to their CI once they take the tag.
 There is no build. The one local test command, run from the repository root:
 
 ```
-bash scripts/selftest.sh   # needs Go, python3 and jq on PATH
+bash scripts/selftest.sh   # needs Go, python3, jq and a running docker
 ```
 
 It tests what the scripts must refuse: their failure paths, and both actions'
