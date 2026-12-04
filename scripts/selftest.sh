@@ -164,7 +164,7 @@ git init -q "$tmp/bin"
   if bash "$root/scripts/binaries.sh" >/dev/null; then fail "binaries.sh took -text for a declaration"; fi
 )
 
-# dep-review-triggers.sh: the gate's caller may use workflow_run, never
+# dep-review-triggers.sh: the gate's callers may use workflow_run, never
 # pull_request_target (zizmor's exemption for the file would hide it).
 mkdir -p "$tmp/dr/.github/workflows"
 (
@@ -176,6 +176,13 @@ mkdir -p "$tmp/dr/.github/workflows"
   printf 'on: [workflow_run, pull_request_target]\n' >.github/workflows/dep-review.yml
   printf 'on:\n  workflow_run:\n' >.github/workflows/dep-review.yaml
   if bash "$root/scripts/dep-review-triggers.sh" >/dev/null; then fail "dep-review-triggers.sh passed pull_request_target in dep-review.yml"; fi
+  rm .github/workflows/dep-review.yml
+  # The gate's second caller: the comment that exempts its workflow_run
+  # from zizmor hides pull_request_target from that audit as well.
+  printf 'on:\n  workflow_run: # zizmor: ignore[dangerous-triggers]\n    workflows: [ci]\n  push:\n    branches: [main]\n' >.github/workflows/dep-review-look-again.yaml
+  bash "$root/scripts/dep-review-triggers.sh" >/dev/null || fail "dep-review-triggers.sh refused a look-again caller"
+  printf 'on:\n  workflow_run: # zizmor: ignore[dangerous-triggers]\n    workflows: [ci]\n  pull_request_target:\n' >.github/workflows/dep-review-look-again.yaml
+  if bash "$root/scripts/dep-review-triggers.sh" >/dev/null; then fail "dep-review-triggers.sh passed pull_request_target in the look-again caller"; fi
 )
 
 # report-publish/report.sh, against a local listener that records what it

@@ -122,8 +122,11 @@ repository and on the fixtures under `testdata/`.
   `./.github/workflows/go.yml` and reads their `context:` and `modules:`
   lines, so it depends on that path and on those two input names.
 - **The default zizmor configuration exempts `dep-review.yaml`** from the
-  `dangerous-triggers` audit. `scripts/dep-review-triggers.sh`, run before
-  zizmor, is what still refuses `pull_request_target` in that file.
+  `dangerous-triggers` audit, and the gate's second caller,
+  `dep-review-look-again.yaml`, exempts itself with a comment on its
+  `workflow_run` line, which hides every trigger of that file from the
+  audit. `scripts/dep-review-triggers.sh`, run before zizmor, is what still
+  refuses `pull_request_target` in both.
 - **A caller's own configuration file replaces the default in `configs/`
   entirely**, so a change to a default reaches only callers without one.
 - **`report-publish` never prints the endpoint or the credentials**: a caller
