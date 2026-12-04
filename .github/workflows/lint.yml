@@ -14,7 +14,11 @@
 # repository's plugins, ansible-lint), so it keeps a job of its own: there
 # it could forge only its own result.
 #
-#   actionlint, zizmor    always (every repository has workflows)
+#   actionlint, zizmor    always (every repository has workflows). With
+#                         zizmor, the dep-review gate's callers: no
+#                         pull_request_target in them, and every workflow
+#                         dep-review-look-again.yaml waits for exists and
+#                         starts on pull_request
 #   binaries              always: a tracked file git takes for binary must be
 #                         declared `binary` in .gitattributes, and be no
 #                         larger than binary-max-bytes

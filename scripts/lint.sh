@@ -54,6 +54,9 @@ zizmor)
   # workflow_run, and dep-review-look-again.yaml does with a comment;
   # pull_request_target there must still fail.
   bash "$ci/scripts/dep-review-triggers.sh"
+  # That second caller waits for workflows by name, and GitHub says
+  # nothing about a name no workflow has (look-again-names.rb).
+  bash "$ci/scripts/look-again-names.sh"
   cfg=$(config "${ZIZMOR_CONFIG:-}" zizmor.yml zizmor.yml zizmor.yaml .github/zizmor.yml .github/zizmor.yaml)
   args=(--format=github)
   if [ -n "$cfg" ]; then args+=(--config "$cfg"); fi
