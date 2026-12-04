@@ -103,6 +103,7 @@ Dockerfile (Docker mode) or lists the modules (setup-go mode).
 |---|---|---|
 | actionlint | always | `.github/actionlint.yaml` |
 | zizmor | always | `zizmor.yml`, `.github/zizmor.yml` |
+| the dep-review gate's callers (with zizmor) | `dep-review.yaml` or `dep-review-look-again.yaml`: neither may start on `pull_request_target`, and every workflow the second waits for (`on.workflow_run.workflows`) must be the name of a workflow here that starts on `pull_request` | |
 | binaries | always: a tracked file git takes for binary fails unless a `.gitattributes` line declares it `binary`, or if it is larger than `binary-max-bytes` | `.gitattributes` |
 | shellcheck | `*.sh`, `*.bash`, `*.ksh`, `*.dash`, or a sh/bash/dash/ksh shebang | `.shellcheckrc` |
 | hadolint | `Dockerfile*`, `Containerfile*`, `*.Dockerfile` | `.hadolint.yaml` |
@@ -262,7 +263,7 @@ workflows, so the images are listed as Dockerfile stages):
 
 | What | Pinned in | Dependabot ecosystem |
 |---|---|---|
-| actionlint, zizmor, shellcheck, hadolint, ruff, osv-scanner, uv, node, tofu, tflint | [tools/Dockerfile](tools/Dockerfile) (`tag@sha256`) | `docker` |
+| actionlint, zizmor, shellcheck, hadolint, ruff, osv-scanner, uv, node, tofu, tflint, ruby | [tools/Dockerfile](tools/Dockerfile) (`tag@sha256`) | `docker` |
 | golangci-lint, govulncheck | [tools/go/go.mod](tools/go/go.mod) (`tool` directives) | `gomod` |
 | ansible-lint | [tools/ansible/uv.lock](tools/ansible/uv.lock) | `uv` |
 | actions | the workflows (full SHA, `# vX.Y.Z`) | `github-actions` |

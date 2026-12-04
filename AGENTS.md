@@ -20,7 +20,7 @@ commit, so a change here is a change to their CI once they take the tag.
 There is no build. The one local test command, run from the repository root:
 
 ```
-bash scripts/selftest.sh   # needs Go, python3 and jq on PATH
+bash scripts/selftest.sh   # needs Go, python3, jq and a running docker
 ```
 
 It tests what the scripts must refuse: their failure paths, and both actions'
@@ -127,6 +127,12 @@ repository and on the fixtures under `testdata/`.
   `workflow_run` line, which hides every trigger of that file from the
   audit. `scripts/dep-review-triggers.sh`, run before zizmor, is what still
   refuses `pull_request_target` in both.
+- **`scripts/look-again-names.rb` is the one script that parses YAML**, in
+  the `ruby` tool image, with the standard library's parser and from the
+  syntax tree: a name is a scalar's text, and `on` is a key, not YAML 1.1's
+  boolean. Its four rules are in its header, and each has a `selftest.sh`
+  case that only it refuses. GitHub says nothing when a look-again caller
+  names a workflow that does not exist, so nothing else would.
 - **A caller's own configuration file replaces the default in `configs/`
   entirely**, so a change to a default reaches only callers without one.
 - **`report-publish` never prints the endpoint or the credentials**: a caller

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # selftest.sh: the scripts' failure paths, which CI's fixtures (clean by
-# design) never reach. Run from the repository root, with Go on PATH.
+# design) never reach. Run from the repository root, with Go on PATH, and
+# a running docker for look-again-names.sh, which reads YAML in the ruby
+# tool image.
 set -euo pipefail
 
 root=$PWD
@@ -11,7 +13,7 @@ fail() {
 }
 
 # Every tool stage resolves to a tag@sha256 reference.
-for t in actionlint zizmor shellcheck hadolint ruff osv-scanner uv node tofu tflint; do
+for t in actionlint zizmor shellcheck hadolint ruff osv-scanner uv node tofu tflint ruby; do
   ref=$(bash scripts/tool-image.sh "$t")
   [[ $ref == *:*@sha256:* ]] || fail "tools/Dockerfile: $t is not tag@sha256: $ref"
 done
@@ -34,9 +36,9 @@ want='  - package-ecosystem: "docker"
       interval: "daily"
     cooldown:
       default-days: 3
-    open-pull-requests-limit: 12'
+    open-pull-requests-limit: 13'
 got=$(awk '/^  - package-ecosystem:/ { on = ($3 == "\"docker\"") } on && NF && $1 !~ /^#/' .github/dependabot.yml)
-[ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 12)"
+[ "$got" = "$want" ] || fail "dependabot.yml: the docker entry is not the one selftest.sh knows (no group, /tools and /testdata/gosvc, a limit of 13)"
 # No second entry for docker: the key first in its entry or not, the key
 # or the value quoted or not.
 entries=$(grep -cE "^[[:space:]]*(-[[:space:]]*)?[\"']?package-ecosystem[\"']?[[:space:]]*:[[:space:]]*[\"']?docker[\"']?[[:space:]]*(#.*)?\$" .github/dependabot.yml || true)
@@ -51,7 +53,7 @@ done
 # --platform; an image named twice counts twice, which errs towards a
 # limit that is too high.
 images=$(cat tools/Dockerfile testdata/gosvc/Dockerfile | grep -ciE '^[[:space:]]*FROM[[:space:]].*@sha256:')
-[ "$images" -ge 1 ] && [ "$images" -le 12 ] || fail "dependabot.yml: open-pull-requests-limit 12 does not cover the $images pinned Docker images"
+[ "$images" -ge 1 ] && [ "$images" -le 13 ] || fail "dependabot.yml: open-pull-requests-limit 13 does not cover the $images pinned Docker images"
 
 # gofmt: an unformatted file fails; vendor/, testdata/ and dot directories
 # are left alone.
@@ -467,5 +469,117 @@ for mode in none twice; do
 done
 if ra ok GH_TOKEN=; then fail "release-asset.sh ran without a token"; fi
 [ ! -e "$tmp/ra/log" ] || fail "release-asset.sh made a request without a token"
+
+# look-again-names.sh: the gate's look-again caller waits for workflows by
+# name. Each rule of look-again-names.rb has a case that only it refuses,
+# told by its message. Needs docker (the ruby tool image).
+mkdir -p "$tmp/lan/.github/workflows"
+(
+  cd "$tmp/lan"
+  git init -q .
+  wf=.github/workflows
+  names() { SADBOX_CI=$root bash "$root/scripts/look-again-names.sh" 2>&1; }
+  # again LIST: the caller, waiting for LIST (the text after `workflows:`).
+  again() {
+    printf 'name: dep-review-look-again\non:\n  workflow_run: # zizmor: ignore[dangerous-triggers]\n    workflows: %s\n    types: [completed]\n  push:\n    branches: [main]\njobs: {}\n' "$1" >$wf/dep-review-look-again.yaml
+    git add -A .
+  }
+  # refused WHAT MESSAGE: the files as they are fail with MESSAGE.
+  refused() {
+    local out
+    git add -A .
+    if out=$(names); then fail "look-again-names.sh passed $1"; fi
+    case "$out" in *"$2"*) ;; *) fail "look-again-names.sh refused $1 for another reason: $out" ;; esac
+  }
+  # refuses LIST MESSAGE: the caller waiting for LIST fails with MESSAGE.
+  refuses() {
+    again "$1"
+    refused "workflows: $1" "$2"
+  }
+
+  # No such caller, or one git does not track: nothing to check, and no
+  # image is pulled (the docker that would be run here fails).
+  mkdir "$tmp/lan-stub"
+  printf '#!/bin/sh\nexit 97\n' >"$tmp/lan-stub/docker"
+  chmod +x "$tmp/lan-stub/docker"
+  printf 'name: ci\non: [pull_request]\n' >$wf/ci.yml
+  git add -A .
+  PATH=$tmp/lan-stub:$PATH names >/dev/null || fail "look-again-names.sh ran docker, or failed, without a look-again caller"
+  printf 'on:\n  workflow_run:\n    workflows: [gone]\n' >$wf/dep-review-look-again.yaml
+  PATH=$tmp/lan-stub:$PATH names >/dev/null || fail "look-again-names.sh read an untracked look-again caller"
+
+  # The three forms of `on:`, a quoted name with a comma and a comment
+  # after it, and a workflow without a name, which is called by its path.
+  printf "name: 'Build, test' # required\non:\n  pull_request:\n    branches: [main]\n" >$wf/build.yaml
+  printf 'on: pull_request\n' >$wf/unnamed.yml
+  printf 'name: lint\non:\n  workflow_call:\n' >$wf/lint.yml
+  printf 'name: publish\non:\n  push:\n    branches: [main]\n' >$wf/publish.yml
+  printf 'name: dep-review\non:\n  workflow_run:\n    workflows: [dep-review-trigger]\n  pull_request:\n' >$wf/dep-review.yaml
+  again '[ci, "Build, test", .github/workflows/unnamed.yml]'
+  names >/dev/null || fail "look-again-names.sh refused three workflows that exist: $(names)"
+
+  refuses '[ci, test]' 'no workflow of this repository has that name'
+  refuses '["ci*"]' 'reads as a pattern'
+  refuses '["Build C\\+\\+"]' 'reads as a pattern'
+  refuses '[dep-review]' "is the gate's own workflow"
+  refuses '[dep-review-look-again]' "is the gate's own workflow"
+  refuses '[lint]' 'does not start on pull_request'
+  refuses '[publish]' 'does not start on pull_request'
+  refuses '[]' 'is not a workflow name or a list of them'
+  refuses '{ci: true}' 'is not a workflow name or a list of them'
+  # YAML aliases are followed: in the list, and in a workflow's name,
+  # whose anchor stands deeper in the file than the alias.
+  printf 'env:\n  x: &n aliased\nname: *n\non: [pull_request]\n' >$wf/aliased.yml
+  printf 'env:\n  x: &one ci\n  y: &list [*one, aliased]\non:\n  workflow_run:\n    workflows: *list\n' >$wf/dep-review-look-again.yaml
+  git add -A .
+  names >/dev/null || fail "look-again-names.sh did not follow aliases: $(names)"
+  printf 'env:\n  x: &one gone\non:\n  workflow_run:\n    workflows: [*one]\n' >$wf/dep-review-look-again.yaml
+  refused 'a missing workflow named through an alias' 'waits for a workflow named "gone"'
+  git rm -q -f --cached $wf/aliased.yml
+  rm $wf/aliased.yml
+  # One name without a list, as GitHub also takes it.
+  again 'ci'
+  names >/dev/null || fail "look-again-names.sh refused workflows: ci: $(names)"
+  refuses 'test' 'no workflow of this repository has that name'
+  # A name that stands only in a comment or in another value is not in
+  # the list.
+  refuses $'[test] # [ci]\n    note: "workflows: [ci]"' 'no workflow of this repository has that name'
+  # A workflow in a subdirectory is none GitHub reads.
+  mkdir -p $wf/more
+  printf 'name: test\non: [pull_request]\n' >$wf/more/test.yml
+  refuses '[test]' 'no workflow of this repository has that name'
+)
+
+# lint.sh zizmor: the two checks of the gate's callers and zizmor all run,
+# then the step fails. Here the first check fails (pull_request_target in
+# the gate's caller), and zizmor, a stand-in docker that records what it
+# is asked to run, is still started.
+mkdir -p "$tmp/lz/.github/workflows" "$tmp/lz-bin"
+(
+  cd "$tmp/lz"
+  git init -q .
+  printf 'on:\n  workflow_run:\n    workflows: [dep-review-trigger]\n  pull_request_target:\n' >.github/workflows/dep-review.yaml
+  git add -A .
+  printf '#!/bin/sh\necho "$@" >>"%s/lz/docker.log"\n' "$tmp" >"$tmp/lz-bin/docker"
+  chmod +x "$tmp/lz-bin/docker"
+  if PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1; then
+    fail "lint.sh zizmor passed although dep-review-triggers.sh failed"
+  fi
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" zizmor) --offline" docker.log 2>/dev/null || fail "lint.sh zizmor did not run zizmor after dep-review-triggers.sh failed"
+  # And with nothing wrong, the step passes.
+  printf 'on:\n  workflow_run:\n    workflows: [dep-review-trigger]\n' >.github/workflows/dep-review.yaml
+  PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1 || fail "lint.sh zizmor failed with nothing wrong"
+  # The second check failing (the stand-in fails for the ruby image, as a
+  # look-again caller with a bad name would) does not stop zizmor either.
+  printf 'on:\n  workflow_run:\n    workflows: [ci]\n' >.github/workflows/dep-review-look-again.yaml
+  git add -A .
+  rm docker.log
+  printf '#!/bin/sh\necho "$@" >>"%s/lz/docker.log"\ncase "$*" in *"%s"*) exit 1 ;; esac\n' "$tmp" "$(bash "$root/scripts/tool-image.sh" ruby)" >"$tmp/lz-bin/docker"
+  if PATH=$tmp/lz-bin:$PATH SADBOX_CI=$root ZIZMOR_ONLINE=false bash "$root/scripts/lint.sh" zizmor >/dev/null 2>&1; then
+    fail "lint.sh zizmor passed although look-again-names.sh failed"
+  fi
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" ruby) /sadbox-ci/scripts/look-again-names.rb" docker.log || fail "lint.sh zizmor did not run look-again-names.rb"
+  grep -q -- "$(bash "$root/scripts/tool-image.sh" zizmor) --offline" docker.log || fail "lint.sh zizmor did not run zizmor after look-again-names.sh failed"
+)
 
 echo "selftest: ok"
