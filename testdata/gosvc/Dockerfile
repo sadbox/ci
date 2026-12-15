@@ -1,7 +1,7 @@
 # The fixture service's image, in the shape go.yml expects: a Go build
 # stage pinned by digest, a `test` target that is that stage (go.yml runs
 # the checks inside it, in its WORKDIR), and a distroless runtime.
-FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 WORKDIR /src
 COPY go.mod ./
 COPY *.go ./
