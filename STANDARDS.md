@@ -200,9 +200,10 @@ stay with Ansible.
   in `examples/ci.yaml` (a push or a `workflow_call` run is then a group of
   its own; a shared group would let a newer pending run displace an older
   one). A publish that must not overlap another keeps a fixed group, and
-  the dep-review gate's caller queues its runs in one group per repository
-  (`queue: max`, as in its example), so a run finds what the one before it
-  answered.
+  the dep-review gate's caller queues its runs for the repository's own
+  Dependabot branches, and its scheduled and manual runs, in one group per
+  repository (`queue: max`, as in its example), so a run finds what the one
+  before it answered.
 - **Few jobs.** On private repositories each job bills at least a whole
   minute, so checks that take seconds are steps of one job (lint.yml's
   `lint`), not a job each. A new job is for another runner, real
