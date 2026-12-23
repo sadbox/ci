@@ -16,3 +16,8 @@ paths:
       # sadbox/ci's reusable workflows use to fetch their own files;
       # actionlint 1.7.12 predates them. Remove once actionlint knows them.
       - 'property "workflow_(sha|repository)" is not defined in object type'
+      # `queue: max` in a concurrency block (GitHub, May 2026): up to 100
+      # runs wait in the group where one did. The dep-review gate's caller
+      # (v0.5.0) and gate.yml use it, and actionlint 1.7.12 predates the
+      # key. Remove once actionlint knows it.
+      - 'unexpected key "queue" for "concurrency" section'
